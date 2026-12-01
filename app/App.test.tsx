@@ -1432,7 +1432,8 @@ describe("keyboard", () => {
     await app.keyboard.press("shift+/");
     await app.waitFor("Keyboard shortcuts");
     await app.keyboard.press("escape");
-    expect(app.shows("Keyboard shortcuts")).toBe(false);
+    // A sheet stays until its slide out ends (longbridge/nsh#3792).
+    await app.waitUntil(() => !app.shows("Keyboard shortcuts"));
   });
 
   test("mod+, opens team settings", async () => {
