@@ -2591,6 +2591,7 @@ const sidebarInset = 8;
  * Windows and Linux draw both as solid fills.
  */
 const desktopChrome = hasWindow && (platform.os === "macos" || platform.os === "windows" || platform.os === "linux");
+const darkDesktopBase = () => (platform.os === "windows" || platform.os === "linux") && isDark();
 
 function Sidebar(props: {
   hub: Hub;
@@ -7218,8 +7219,10 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
         if (!onChannel()) nav.popToRoot();
         void attachUris(uris);
       }}
-      // macOS: a tint over the window's sidebar material, which shows through around the floating pane
-      style={{ flex: 1, flexDirection: "row", backgroundColor: platform.os === "macos" && hasWindow ? alpha(colors.sidebar, 0.6) : colors.sidebar, overflow: "hidden" }}
+      // macOS: a tint over the window's sidebar material, which shows through around the floating pane.
+      // Windows/Linux dark: a darker base than the sidebar color, so the floating pane stands about as far above it
+      // as in light mode (Windows 11's darker base under lighter content layers)
+      style={{ flex: 1, flexDirection: "row", backgroundColor: platform.os === "macos" && hasWindow ? alpha(colors.sidebar, 0.6) : darkDesktopBase() ? "#141416" : colors.sidebar, overflow: "hidden" }}
     >
       <If when={platform.os === "macos" && hasWindow}>
         {/* Liquid Glass over the window's material, behind the sidebar and around the floating pane; tinted enough to read
