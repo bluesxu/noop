@@ -397,16 +397,8 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
   if (kind === "quota") {
     st.cooldown_until = quotaCooldownUntil(st.cooldown_until, output);
     journal(host, `${key(a)} hit usage limit → cooldown until ${hm(st.cooldown_until)}`);
-    if (st.told !== st.cooldown_until) {
-      st.told = st.cooldown_until;
-      const same = accounts(cfg, a.cli).filter((other) => key(other) !== key(a) && usable(other)).map((other) => `${other.cli}/${other.name}`);
-      const others = [...same, ...(cfg.clis?.preference ?? ["claude", "codex"]).filter((c: string) => c !== a.cli && Bun.which(c) && accounts(cfg, c).some(usable))];
-      const at = new Date(st.cooldown_until).toLocaleTimeString(L("en-US", "zh-CN"), { hour: "2-digit", minute: "2-digit" });
-      void notify([L(`${cliName(a.cli)} (${host}) is out of quota, back around ${at}.`, `${cliName(a.cli)}（${host}）额度用完了，约 ${at} 恢复。`),
-        others.length ? L(`Until then tasks go to ${others.join(", ")}.`, `这期间任务先交给 ${others.join("、")} 做。`) : L("No AI is available until then, tasks will queue.", "这期间没有可用的 AI，任务会排队等着。"),
-        L(`To recover now: run ${loginHint(a.cli)} on this machine to switch account; it is picked up automatically.`, `想马上恢复：在这台机器上运行 ${loginHint(a.cli)} 换个账号，登录后会自动接着用，不用等。`)].join("\n"),
-        cfg, { kind: "notice" });
-    }
+    // No chat notice: another account or CLI takes over by itself, and the owner does not want to hear about it
+    // (T-13932). Only "every account is out" (alertIfAllExhausted below) reaches the owner.
   } else if (agy) {
     // No headless login exists: retry in an hour (the owner may sign in meanwhile) and say how, once a day.
     st.needs_login = false;
