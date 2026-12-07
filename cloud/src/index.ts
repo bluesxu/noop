@@ -28,7 +28,7 @@ import { loginCodeMail, mimeBody } from "./codemail";
 import { EmailMessage } from "cloudflare:email";
 
 import { GUEST_TOKEN, guestApi, guestJoin, guestWho, guestsAdmin, initGuestSchema } from "./guests";
-import { seal, secretProblem, unseal } from "./secrets";
+import { ACCOUNT_SECRET, seal, secretProblem, unseal } from "./secrets";
 import { type OAuthState, PENDING_TTL_MS, authorizeUrl, callbackPage, discover, freshTokens, oauthVar, pkceChallenge, randomToken, register, tokenRequest } from "./mcp-oauth";
 import { mcpServers } from "../../app/mcp-servers";
 
@@ -923,7 +923,7 @@ export class Hub extends DurableObject<Env> {
       return json({ ok: true });
     }
 
-    // shared secrets (cloud/src/secrets.ts): the owner writes, only machines read values back
+    // shared secrets (cloud/src/secrets.ts): the owner writes, machines read values back (the owner only AI account ones)
     if (p === "/api/secrets" && m === "GET") {
       return json({ secrets: this.sql.exec("SELECT name, updated FROM secrets ORDER BY name").toArray() });
     }
@@ -935,6 +935,16 @@ export class Hub extends DurableObject<Env> {
       if (value === null || value === "") this.sql.exec("DELETE FROM secrets WHERE name = ?", name as string);
       else this.sql.exec("INSERT OR REPLACE INTO secrets (name, sealed, updated) VALUES (?, ?, ?)", name as string, await seal(this.env.HUB_TOKEN, name as string, value as string), new Date().toISOString());
       return json({ secrets: this.sql.exec("SELECT name, updated FROM secrets ORDER BY name").toArray() });
+    }
+    // one AI account credential back to the owner's account editor (ACCOUNT_SECRET); MCP keys stay write-only
+    if (p === "/api/secrets/value" && m === "GET") {
+      if (who === "machine") return json({ error: "forbidden" }, 403);
+      const name = url.searchParams.get("name") ?? "";
+      if (!ACCOUNT_SECRET.test(name)) return json({ error: "only an AI account's credentials can be shown" }, 403);
+      const r = this.sql.exec("SELECT sealed FROM secrets WHERE name = ?", name).toArray()[0];
+      const value = r ? await unseal(this.env.HUB_TOKEN, name, r.sealed as string) : null;
+      if (value === null) return json({ error: "not found" }, 404);
+      return Response.json({ name, value }, { headers: { "Cache-Control": "no-store" } });
     }
     if (p === "/api/secrets/values" && m === "GET") {
       if (who !== "machine") return json({ error: "forbidden" }, 403);

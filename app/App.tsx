@@ -3917,11 +3917,16 @@ function createSettings(hub: Hub) {
   const tab = signal<SettingsTab>("notify");
   /** The MCP server editor: `editing` as for commands. */
   const mcpDraft = { editing: signal<string | undefined>(undefined), name: signal(""), type: signal<"stdio" | "http">("stdio"), command: signal(""), env: signal(""), url: signal(""), headers: signal(""), note: signal("") };
-  /** The team's shared keys (names only: values never come back to the app) and the key editor. */
+  /** The team's shared keys (names only: MCP key values never come back to the app) and the key editor. */
   const secrets = signal<{ name: string; updated: string }[] | null>(null);
   const loadSecrets = async () => {
     const r = await hub.api("GET", "/api/secrets");
     if (r.ok && Array.isArray(r.data.secrets)) secrets.set(r.data.secrets as { name: string; updated: string }[]);
+  };
+  /** An AI account credential's value for its editor (the Worker answers only for those); undefined when it cannot. */
+  const secretValue = async (name: string) => {
+    const r = await hub.api("GET", `/api/secrets/value?name=${encodeURIComponent(name)}`).catch(() => null);
+    return r?.ok && typeof r.data.value === "string" ? r.data.value : undefined;
   };
   const putSecret = async (name: string, value: string | null) => {
     saving.update((n) => n + 1);
@@ -3957,7 +3962,7 @@ function createSettings(hub: Hub) {
     const r = await hub.api("DELETE", `/api/mcp-oauth?name=${encodeURIComponent(name)}`);
     if (r.ok && Array.isArray(r.data.servers)) { oauth.set(r.data.servers as never); toast.show(L("Signed out", "已退出登录")); }
   };
-  return { view, error, toast, saving, load, save, commandDraft, mcpDraft, tab, secrets, loadSecrets, putSecret, secretDraft, oauth, oauthBusy, loadOAuth, signIn, signOut };
+  return { view, error, toast, saving, load, save, commandDraft, mcpDraft, tab, secrets, loadSecrets, putSecret, secretValue, secretDraft, oauth, oauthBusy, loadOAuth, signIn, signOut };
 }
 type Settings = ReturnType<typeof createSettings>;
 
@@ -4576,11 +4581,15 @@ function AccountRows(props: { settings: Settings }) {
   const editing = signal("");
   const name = signal(""), kind = signal<"oauth" | "api">("oauth"), token = signal(""), key = signal(""), base = signal(""), note = signal("");
   const label = signal(""), prio = signal("");
+  /** The edited account's stored credentials, read back for its editor (owner T-13911); empty until they arrive. */
+  const values = signal<Record<string, string>>({});
+  /** The subscription token as stored: the token field starts with it, and only a changed one is saved. */
+  let tokenWas = "";
   const cur = () => list().find((r) => r.pref === editing());
   const prioOk = () => !prio().trim() || /^-?\d{1,2}$/.test(prio().trim());
   const clean = () => name().trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
   const ok = () => prioOk() && (editing() ? true : !!clean() && (kind() === "oauth" ? !!token().trim() : splitValues(key()).length > 0));
-  const reset = () => { editing.set(""); name.set(""); kind.set("oauth"); token.set(""); key.set(""); base.set(""); note.set(""); label.set(""); prio.set(""); };
+  const reset = () => { editing.set(""); name.set(""); kind.set("oauth"); token.set(""); key.set(""); base.set(""); note.set(""); label.set(""); prio.set(""); values.set({}); tokenWas = ""; };
   const edit = (r: AccountRow) => {
     reset();
     editing.set(r.pref);
@@ -4588,6 +4597,18 @@ function AccountRows(props: { settings: Settings }) {
     label.set(pref(r.pref).label || r.fallback);
     prio.set(String(Number(pref(r.pref).priority) || 0));
     open.set(true);
+    void loadValues(r);
+  };
+  /** Read the account's credentials back: keys and tokens show masked with an eye to reveal them, hosts as they are.
+   *  A Worker that cannot answer (older deploy) leaves the "saved on <date>" view. */
+  const loadValues = async (r: AccountRow) => {
+    const got = await Promise.all(r.keys.map(async (n) => [n, await st.secretValue(n)] as const));
+    if (editing() !== r.pref || !open()) return; // closed or switched to another account meanwhile
+    const out: Record<string, string> = {};
+    for (const [n, v] of got) if (v !== undefined) out[n] = v;
+    values.set(out);
+    const t = r.kind === "oauth" ? out[names(r).token] : undefined;
+    if (t !== undefined && !token()) { tokenWas = t; token.set(t); }
   };
   const savePref = (k: string) => {
     const p = prio().trim();
@@ -4602,14 +4623,16 @@ function AccountRows(props: { settings: Settings }) {
     const at = (st.secrets() ?? []).find((k) => k.name === n)?.updated?.slice(0, 10);
     return at ? L(`Saved ${at} · type to replace`, `已配置（${at} 保存）· 输入新值可替换`) : L("Saved · type to replace", "已配置 · 输入新值可替换");
   };
-  const storedHint = () => L("Stored encrypted and never shown again; leave empty to keep it.", "已加密保存，出于安全不再显示；留空则保持不变。");
+  const storedHint = () => L("Stored encrypted; leave empty to keep it.", "已加密保存；留空则保持不变。");
+  /** The token field holds the stored token (it was read back). */
+  const tokenShown = () => !!tokenWas && token() === tokenWas;
   const submit = async () => {
     const r = cur();
     if (r) {
       // a credential field left empty keeps the stored one
       const n = names(r);
       let done = true;
-      if (r.kind === "oauth" && token().trim()) done = await st.putSecret(n.token, token().trim());
+      if (r.kind === "oauth" && token().trim() && token().trim() !== tokenWas) done = await st.putSecret(n.token, token().trim());
       if (r.kind === "api" && done) done = await addNumbered(n.key, splitValues(key()));
       if (r.kind === "api" && done) done = await addNumbered(n.base, splitValues(base()));
       if (done) { open.set(false); await savePref(r.pref); }
@@ -4673,7 +4696,7 @@ function AccountRows(props: { settings: Settings }) {
         open={open()}
         onClose={() => open.set(false)}
         title={editing() ? L("Edit account", "编辑账号") : L("Add account", "添加账号")}
-        subtitle={cur() ? kindText(cur()!) : L("Every machine can use it; pick it on a machine's page. Keys are never shown again.", "所有机器都能使用，在机器详情页选择。保存后密钥不再显示。")}
+        subtitle={cur() ? kindText(cur()!) : L("Every machine can use it; pick it on a machine's page. Keys are stored encrypted and shown masked when you edit it.", "所有机器都能使用，在机器详情页选择。密钥加密保存，编辑时遮挡显示。")}
         footer={
           <>
             <If when={cur()?.keys.length}>
@@ -4695,20 +4718,21 @@ function AccountRows(props: { settings: Settings }) {
           <Field label={L("Display name", "显示名称")} value={label()} onChange={label.set} placeholder={cur()?.fallback ?? ""} testID="account-label" autoFocus maxLength={40} />
         </If>
         <If when={(editing() ? cur()?.kind : kind()) === "oauth"}>
-          <Field label={L("Token", "令牌")} value={token()} onChange={token.set} masked testID="account-token"
+          <Field label={L("Token", "令牌")} value={token()} onChange={token.set} masked revealable testID="account-token"
             placeholder={cur() ? stored(names(cur()!).token) : undefined}
-            hint={editing() ? storedHint() : L("Run `claude setup-token` and paste what it prints", "运行 `claude setup-token`，粘贴输出的令牌")} />
+            hint={!editing() ? L("Run `claude setup-token` and paste what it prints", "运行 `claude setup-token`，粘贴输出的令牌")
+              : tokenShown() ? L("Stored encrypted. Paste a new token to replace it.", "已加密保存。粘贴新令牌即可替换。") : storedHint()} />
         </If>
         <If when={(editing() ? cur()?.kind : kind()) === "api"}>
           <If when={editing()}>
             <StoredList title="API Keys" items={storedOf("key")} label={(i) => `API Key ${i + 1}`} at={(n) => (st.secrets() ?? []).find((k) => k.name === n)?.updated?.slice(0, 10)}
-              canDelete={storedOf("key").length > 1} onDelete={(n, i) => void removeOne("key", n, i)} testID="account-keys" />
+              value={(n) => values()[n]} secret canDelete={storedOf("key").length > 1} onDelete={(n, i) => void removeOne("key", n, i)} testID="account-keys" />
           </If>
-          <Field label={editing() ? L("Add API Keys", "添加 API Key") : "API Key"} value={key()} onChange={key.set} masked testID="account-key"
+          <Field label={editing() ? L("Add API Keys", "添加 API Key") : "API Key"} value={key()} onChange={key.set} masked revealable testID="account-key"
             hint={L("Several at once: separate with commas or spaces. Used in order; when one runs out of quota the next takes over.", "可一次填多个，用逗号或空格分隔。按顺序使用，一个额度用完自动换下一个。")} />
           <If when={editing() && storedOf("base").length}>
             <StoredList title="Hosts" items={storedOf("base")} label={(i) => `Host ${i + 1}`} at={(n) => (st.secrets() ?? []).find((k) => k.name === n)?.updated?.slice(0, 10)}
-              canDelete onDelete={(n, i) => void removeOne("base", n, i)} testID="account-hosts" />
+              value={(n) => values()[n]} canDelete onDelete={(n, i) => void removeOne("base", n, i)} testID="account-hosts" />
           </If>
           <Field label={editing() ? L("Add Hosts", "添加 Host") : "Host"} value={base()} onChange={base.set} placeholder="https://api.anthropic.com" testID="account-base"
             hint={L("Optional, for a gateway or proxy. Several at once: separate with commas or spaces; when one cannot be reached the next is used with the same key.", "可选，用于网关或代理。可一次填多个，用逗号或空格分隔；一个连不上时，用同一个 Key 换下一个 Host。")} />
@@ -4727,9 +4751,15 @@ function AccountRows(props: { settings: Settings }) {
   );
 }
 
-/** An API account's stored keys or hosts inside its editor: values never come back, so each row says when it was saved. */
+/** A stored key shown masked: its last four characters only, enough to tell keys apart. */
+const maskSecret = (v: string) => "••••••••" + (v.length > 12 ? v.slice(-4) : "");
+/** An API account's stored keys or hosts inside its editor: each row shows its value (a key masked, with an eye to
+ *  reveal it) and when it was saved; just the date when the value could not be read back. */
 function StoredList(props: { title: string; items: { name: string }[]; label: (i: number) => string; at: (name: string) => string | undefined;
-  canDelete?: boolean; onDelete: (name: string, i: number) => void; testID: string }) {
+  value?: (name: string) => string | undefined; secret?: boolean; canDelete?: boolean; onDelete: (name: string, i: number) => void; testID: string }) {
+  const shown = signal<string[]>([]);
+  const isShown = (n: string) => shown().includes(n);
+  const saved = (n: string) => props.at(n) ? L(`saved ${props.at(n)}`, `${props.at(n)} 保存`) : L("saved", "已保存");
   return (
     <View testID={props.testID} style={{ gap: 6 }}>
       <Text style={{ fontSize: 13, fontWeight: "600", color: colors.text }}>{props.title}</Text>
@@ -4737,9 +4767,20 @@ function StoredList(props: { title: string; items: { name: string }[]; label: (i
         {(x, i) => (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 28 }}>
             <Text style={{ fontSize: 13.5, color: colors.text }}>{props.label(i())}</Text>
-            <Text style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: colors.faint, numberOfLines: 1 }}>
-              {props.at(x().name) ? L(`saved ${props.at(x().name)}`, `${props.at(x().name)} 保存`) : L("saved", "已保存")}
-            </Text>
+            <If when={props.value?.(x().name) !== undefined} else={
+              <Text style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: colors.faint, numberOfLines: 1 }}>{saved(x().name)}</Text>
+            }>
+              <Text testID={`${props.testID}-value-${i()}`} style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: 12.5, color: colors.muted, numberOfLines: 1 }}>
+                {props.secret && !isShown(x().name) ? maskSecret(props.value!(x().name)!) : props.value!(x().name)!}
+              </Text>
+              <Text style={{ fontSize: 12, color: colors.faint }}>{saved(x().name)}</Text>
+              <If when={props.secret}>
+                <IconButton icon={isShown(x().name) ? "eye-off" : "eye"} size="sm" tooltip={false}
+                  label={isShown(x().name) ? L(`Hide ${props.label(i())}`, `隐藏 ${props.label(i())}`) : L(`Show ${props.label(i())}`, `显示 ${props.label(i())}`)}
+                  onPress={() => { const n = x().name; shown.update((l) => (l.includes(n) ? l.filter((y) => y !== n) : [...l, n])); }}
+                  testID={`${props.testID}-reveal-${i()}`} />
+              </If>
+            </If>
             <If when={props.canDelete}>
               <IconButton icon="close" size="sm" label={L(`Delete ${props.label(i())}`, `删除 ${props.label(i())}`)} onPress={() => props.onDelete(x().name, i())} testID={`${props.testID}-delete-${i()}`} />
             </If>
@@ -8003,14 +8044,15 @@ function Field(props: {
   autoComplete?: "email" | "one-time-code" | "url";
   maxLength?: number;
   big?: boolean;
+  /** A masked field gets an eye button at its end that shows and hides the value. */
+  revealable?: boolean;
 }) {
-  return (
-    <View style={{ gap: 6 }}>
-      <FieldLabel label={props.label} />
+  const shown = signal(false);
+  const input = () => (
       <Input
         testID={props.testID}
         value={props.value}
-        masked={props.masked}
+        masked={props.masked && !shown()}
         autoFocus={props.autoFocus}
         keyboardType={props.keyboardType}
         autoComplete={props.autoComplete}
@@ -8029,8 +8071,22 @@ function Field(props: {
           height: props.big ? 56 : touch ? 44 : 36,
           fontSize: touch ? 16 : 14.5,
           ...(props.big ? { fontSize: 26, letterSpacing: 10, textAlign: "center", fontVariant: ["tabular-nums"] } : {}),
+          ...(props.revealable ? { paddingRight: 40 } : {}),
         }}
       />
+  );
+  return (
+    <View style={{ gap: 6 }}>
+      <FieldLabel label={props.label} />
+      <If when={props.revealable} else={input()}>
+        <View style={{ position: "relative", justifyContent: "center" }}>
+          {input()}
+          <View style={{ position: "absolute", right: 4 }}>
+            <IconButton icon={shown() ? "eye-off" : "eye"} size="sm" tooltip={false} label={shown() ? L("Hide", "隐藏") : L("Show", "显示")}
+              onPress={() => shown.update((v) => !v)} testID={props.testID ? `${props.testID}-reveal` : undefined} />
+          </View>
+        </View>
+      </If>
       <If when={props.hint}>
         <FieldHint text={props.hint!} />
       </If>

@@ -28,7 +28,7 @@ import { channels, updateChannel } from "./channels";
 import { localStore } from "./brain";
 import { type Brief, briefFeedback } from "./briefing";
 import { ensureWebClient } from "./webclient";
-import { localSecretList, localSecretPut } from "./secrets";
+import { localSecretGet, localSecretList, localSecretPut } from "./secrets";
 import { checkSlack, OLD_MARK, SLACK_MANIFEST, slackOn, slackStatus } from "./slack";
 import { type McpServer, mcpProblem, mcpServers } from "../app/mcp-servers";
 
@@ -640,6 +640,10 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
         return f ? json(f) : f === null ? json({ error: "path not readable" }, 403) : json({ error: "not found" }, 404);
       }
       if (url.pathname === "/api/secrets" && req.method === "GET") return json({ secrets: localSecretList() });
+      if (url.pathname === "/api/secrets/value" && req.method === "GET") {
+        const r = await localSecretGet(loadConfig(), url.searchParams.get("name") ?? "");
+        return json(r.body, r.status);
+      }
       if (url.pathname === "/api/secrets" && req.method === "PUT") {
         const b = (await req.json().catch(() => ({}))) as { name?: unknown; value?: unknown };
         const r = await localSecretPut(loadConfig(), b.name, b.value);

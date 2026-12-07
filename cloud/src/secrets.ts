@@ -2,14 +2,18 @@
 //
 // They never enter the data repo (it syncs as files) nor the settings. The Worker keeps them in its own storage,
 // AES-GCM encrypted with a key derived from the machine key (HUB_TOKEN), and the routes are one-way:
-//   owner session  → write, replace, delete, and list names (never read a value back)
+//   owner session  → write, replace, delete, and list names; read back one value only for an AI account's own
+//                    credentials (ACCOUNT_SECRET), so the account editor can show what is in use (owner T-13911)
 //   machine key    → read the values, to start agents with them
-// A phone or browser that is lost or hijacked can therefore not take the keys out, and an MCP connector session
-// (scope "mcp") can do neither. The local server (no Worker) keeps the same shape in a 0600 file outside the data.
+// MCP keys stay write-only: a phone or browser that is lost or hijacked can not take them out, and an MCP connector
+// session (scope "mcp") can do neither. The local server (no Worker) keeps the same shape in a 0600 file outside the data.
 
 export const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 export const SECRET_MAX = 8192;
 export type SecretInfo = { name: string; updated: string };
+/** An AI account's credentials (app/App.tsx AccountRows): the shared subscription token, the team API keys and hosts,
+ *  and a named account's TOKEN / API_KEY / BASE_URL with their numbered siblings. The owner may read these back. */
+export const ACCOUNT_SECRET = /^(?:CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_(?:API_KEY|BASE_URL)(?:_(?:[2-9]|[1-9]\d))?|CLAUDE_ACCOUNT_[A-Z0-9]+(?:_[A-Z0-9]+)*_(?:TOKEN|API_KEY|BASE_URL)(?:_(?:[2-9]|[1-9]\d))?)$/;
 
 const enc = new TextEncoder();
 const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));

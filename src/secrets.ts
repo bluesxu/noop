@@ -4,7 +4,7 @@
 // agent runs whose MCP servers name them.
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type SecretInfo, seal, secretProblem, unseal } from "../cloud/src/secrets";
+import { ACCOUNT_SECRET, type SecretInfo, seal, secretProblem, unseal } from "../cloud/src/secrets";
 import { type Cfg, HOME_DIR } from "./core";
 
 const FILE = () => join(HOME_DIR, "secrets.json");
@@ -27,6 +27,14 @@ export async function localSecretPut(cfg: Cfg, name: unknown, value: unknown): P
   writeFileSync(FILE(), JSON.stringify(all, null, 2) + "\n", { mode: 0o600 });
   chmodSync(FILE(), 0o600);
   return { secrets: localSecretList() };
+}
+
+/** Local server (no Worker): one AI account credential back to the owner's account editor, as the Worker does. */
+export async function localSecretGet(cfg: Cfg, name: string): Promise<{ status: number; body: { error: string } | { name: string; value: string } }> {
+  if (!ACCOUNT_SECRET.test(name)) return { status: 403, body: { error: "only an AI account's credentials can be shown" } };
+  const s = readFile()[name];
+  const value = s ? await unseal(String(cfg.server?.token ?? ""), name, s.sealed) : null;
+  return value === null ? { status: 404, body: { error: "not found" } } : { status: 200, body: { name, value } };
 }
 
 let cache: { at: number; values: Record<string, string> } = { at: 0, values: {} };

@@ -2816,6 +2816,57 @@ describe("commands", () => {
     expect(app.count("id:account-hosts-delete-1")).toBe(1);
   });
 
+  test("editing a Claude account shows its stored token, keys and hosts: secrets masked with an eye to reveal", async () => {
+    const posts: { text: string; reply_to?: string }[] = [], puts: any[] = [], updates = { n: 0 };
+    const sent: any[] = [], asked: string[] = [];
+    const keys = [
+      { name: "CLAUDE_ACCOUNT_SUB_TOKEN", updated: "2026-12-05T00:00:00Z" },
+      { name: "CLAUDE_ACCOUNT_GW_API_KEY", updated: "2026-12-01T00:00:00Z" },
+      { name: "CLAUDE_ACCOUNT_GW_API_KEY_2", updated: "2026-12-02T00:00:00Z" },
+      { name: "CLAUDE_ACCOUNT_GW_BASE_URL", updated: "2026-12-01T00:00:00Z" },
+    ];
+    const stored: Record<string, string> = {
+      CLAUDE_ACCOUNT_SUB_TOKEN: "sk-ant-oat01-example-token-9z8y",
+      CLAUDE_ACCOUNT_GW_API_KEY: "sk-ant-api03-example-key-one-a1b2",
+      CLAUDE_ACCOUNT_GW_API_KEY_2: "sk-ant-api03-example-key-two-c3d4",
+      CLAUDE_ACCOUNT_GW_BASE_URL: "https://gw.example.com",
+    };
+    const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: {
+      ...server(posts, puts, updates),
+      [`GET ${URL}/api/secrets`]: () => ({ body: { secrets: keys } }),
+      ...Object.fromEntries(Object.entries(stored).map(([n, v]) => [`GET ${URL}/api/secrets/value?name=${n}`, () => { asked.push(n); return { body: { name: n, value: v } }; }])),
+      [`PUT ${URL}/api/secrets`]: (r: { body?: string | null }) => { sent.push(JSON.parse(r.body!)); return { body: { secrets: keys } }; },
+    } });
+    await app.press("id:user-menu");
+    await app.press("id:settings");
+    await app.press("id:settings-tab-claude");
+    // the subscription token fills its field, masked, and saving unchanged does not rewrite it
+    await app.press("id:account-sub");
+    await app.waitUntil(() => app.value("id:account-token") === stored.CLAUDE_ACCOUNT_SUB_TOKEN);
+    expect(app.count("text:Stored encrypted. Paste a new token to replace it.")).toBe(1);
+    expect(app.count("id:account-token-reveal")).toBe(1);
+    await app.press("id:account-token-reveal");
+    await app.press("id:account-save");
+    await app.waitUntil(() => puts.some((p) => p.claude_accounts?.sub));
+    expect(sent).toEqual([]);
+    // an API account: keys masked to their last four characters, hosts in plain text
+    await app.waitUntil(() => app.count("id:account-editor") === 0);
+    await app.press("id:account-gw");
+    await app.waitFor("id:account-keys-value-1");
+    expect(app.shows("text:••••••••a1b2")).toBe(true);
+    expect(app.shows("text:••••••••c3d4")).toBe(true);
+    expect(app.shows(`text:${stored.CLAUDE_ACCOUNT_GW_API_KEY}`)).toBe(false);
+    expect(app.shows("text:https://gw.example.com")).toBe(true);
+    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/account-values-masked.png`);
+    await app.press("id:account-keys-reveal-0");
+    await app.waitFor(`text:${stored.CLAUDE_ACCOUNT_GW_API_KEY}`);
+    expect(app.shows("text:••••••••c3d4")).toBe(true); // only the pressed one
+    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/account-values-revealed.png`);
+    await app.press("id:account-keys-reveal-0");
+    await app.waitUntil(() => !app.shows(`text:${stored.CLAUDE_ACCOUNT_GW_API_KEY}`));
+    expect(asked.sort()).toEqual(Object.keys(stored).sort());
+  });
+
   test("settings renames a Claude account and sets its priority", async () => {
     const posts: { text: string; reply_to?: string }[] = [], puts: any[] = [], updates = { n: 0 };
     const keys = [{ name: "CLAUDE_ACCOUNT_HUACNLEE_APPLY_TOKEN", updated: "2026-12-05T00:00:00Z" }];
@@ -2828,9 +2879,9 @@ describe("commands", () => {
     await app.press("id:settings-tab-claude");
     await app.press("id:account-huacnlee_apply");
     await app.waitFor("id:account-label");
-    expect(app.value("id:account-token")).toBe(""); // the stored token is never shown; empty keeps it
+    expect(app.value("id:account-token")).toBe(""); // a Worker that cannot read it back: empty keeps it
     // ...but the dialog says it is saved, so it does not look lost
-    expect(app.count("text:Stored encrypted and never shown again; leave empty to keep it.")).toBe(1);
+    expect(app.count("text:Stored encrypted; leave empty to keep it.")).toBe(1);
     // the current name and priority are filled in, not only shown as placeholders
     expect(app.value("id:account-label")).toBe("huacnlee_apply");
     expect(app.value("id:account-priority")).toBe("0");
