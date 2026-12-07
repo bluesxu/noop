@@ -4585,11 +4585,15 @@ function AccountRows(props: { settings: Settings }) {
   const values = signal<Record<string, string>>({});
   /** The subscription token as stored: the token field starts with it, and only a changed one is saved. */
   let tokenWas = "";
+  /** Which values show unmasked (credential names, "token", "key"): cleared whenever the editor opens or closes. */
+  const revealed = signal<string[]>([]);
+  const isRevealed = (n: string) => revealed().includes(n);
+  const toggleReveal = (n: string) => revealed.update((l) => (l.includes(n) ? l.filter((y) => y !== n) : [...l, n]));
   const cur = () => list().find((r) => r.pref === editing());
   const prioOk = () => !prio().trim() || /^-?\d{1,2}$/.test(prio().trim());
   const clean = () => name().trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
   const ok = () => prioOk() && (editing() ? true : !!clean() && (kind() === "oauth" ? !!token().trim() : splitValues(key()).length > 0));
-  const reset = () => { editing.set(""); name.set(""); kind.set("oauth"); token.set(""); key.set(""); base.set(""); note.set(""); label.set(""); prio.set(""); values.set({}); tokenWas = ""; };
+  const reset = () => { editing.set(""); name.set(""); kind.set("oauth"); token.set(""); key.set(""); base.set(""); note.set(""); label.set(""); prio.set(""); values.set({}); tokenWas = ""; revealed.set([]); };
   const edit = (r: AccountRow) => {
     reset();
     editing.set(r.pref);
@@ -4635,7 +4639,7 @@ function AccountRows(props: { settings: Settings }) {
       if (r.kind === "oauth" && token().trim() && token().trim() !== tokenWas) done = await st.putSecret(n.token, token().trim());
       if (r.kind === "api" && done) done = await addNumbered(n.key, splitValues(key()));
       if (r.kind === "api" && done) done = await addNumbered(n.base, splitValues(base()));
-      if (done) { open.set(false); await savePref(r.pref); }
+      if (done) { open.set(false); revealed.set([]); await savePref(r.pref); }
       return;
     }
     const n = clean();
@@ -4694,7 +4698,7 @@ function AccountRows(props: { settings: Settings }) {
       <FormDialog
         testID="account-editor"
         open={open()}
-        onClose={() => open.set(false)}
+        onClose={() => { open.set(false); revealed.set([]); }}
         title={editing() ? L("Edit account", "编辑账号") : L("Add account", "添加账号")}
         subtitle={cur() ? kindText(cur()!) : L("Every machine can use it; pick it on a machine's page. Keys are stored encrypted and shown masked when you edit it.", "所有机器都能使用，在机器详情页选择。密钥加密保存，编辑时遮挡显示。")}
         footer={
@@ -4703,7 +4707,7 @@ function AccountRows(props: { settings: Settings }) {
               <Button label={L("Delete", "删除")} variant="ghost" tone="danger" onPress={() => { const r = cur(); if (r) void remove(r); }} testID="account-delete" />
             </If>
             <View style={{ flex: 1 }} />
-            <Button label={L("Cancel", "取消")} variant="ghost" onPress={() => open.set(false)} testID="account-cancel" />
+            <Button label={L("Cancel", "取消")} variant="ghost" onPress={() => { open.set(false); revealed.set([]); }} testID="account-cancel" />
             <Button label={editing() ? L("Save", "保存") : L("Add", "添加")} variant="primary" disabled={!ok()} onPress={() => void submit()} testID="account-save" />
           </>
         }
@@ -4718,7 +4722,7 @@ function AccountRows(props: { settings: Settings }) {
           <Field label={L("Display name", "显示名称")} value={label()} onChange={label.set} placeholder={cur()?.fallback ?? ""} testID="account-label" autoFocus maxLength={40} />
         </If>
         <If when={(editing() ? cur()?.kind : kind()) === "oauth"}>
-          <Field label={L("Token", "令牌")} value={token()} onChange={token.set} masked revealable testID="account-token"
+          <Field label={L("Token", "令牌")} value={token()} onChange={token.set} masked reveal={{ revealed: isRevealed("token"), onToggle: () => toggleReveal("token") }} testID="account-token"
             placeholder={cur() ? stored(names(cur()!).token) : undefined}
             hint={!editing() ? L("Run `claude setup-token` and paste what it prints", "运行 `claude setup-token`，粘贴输出的令牌")
               : tokenShown() ? L("Stored encrypted. Paste a new token to replace it.", "已加密保存。粘贴新令牌即可替换。") : storedHint()} />
@@ -4726,9 +4730,9 @@ function AccountRows(props: { settings: Settings }) {
         <If when={(editing() ? cur()?.kind : kind()) === "api"}>
           <If when={editing()}>
             <StoredList title="API Keys" items={storedOf("key")} label={(i) => `API Key ${i + 1}`} at={(n) => (st.secrets() ?? []).find((k) => k.name === n)?.updated?.slice(0, 10)}
-              value={(n) => values()[n]} secret canDelete={storedOf("key").length > 1} onDelete={(n, i) => void removeOne("key", n, i)} testID="account-keys" />
+              value={(n) => values()[n]} secret revealed={isRevealed} onReveal={toggleReveal} canDelete={storedOf("key").length > 1} onDelete={(n, i) => void removeOne("key", n, i)} testID="account-keys" />
           </If>
-          <Field label={editing() ? L("Add API Keys", "添加 API Key") : "API Key"} value={key()} onChange={key.set} masked revealable testID="account-key"
+          <Field label={editing() ? L("Add API Keys", "添加 API Key") : "API Key"} value={key()} onChange={key.set} masked reveal={{ revealed: isRevealed("key"), onToggle: () => toggleReveal("key") }} testID="account-key"
             hint={L("Several at once: separate with commas or spaces. Used in order; when one runs out of quota the next takes over.", "可一次填多个，用逗号或空格分隔。按顺序使用，一个额度用完自动换下一个。")} />
           <If when={editing() && storedOf("base").length}>
             <StoredList title="Hosts" items={storedOf("base")} label={(i) => `Host ${i + 1}`} at={(n) => (st.secrets() ?? []).find((k) => k.name === n)?.updated?.slice(0, 10)}
@@ -4756,9 +4760,9 @@ const maskSecret = (v: string) => "••••••••" + (v.length > 12 ? 
 /** An API account's stored keys or hosts inside its editor: each row shows its value (a key masked, with an eye to
  *  reveal it) and when it was saved; just the date when the value could not be read back. */
 function StoredList(props: { title: string; items: { name: string }[]; label: (i: number) => string; at: (name: string) => string | undefined;
-  value?: (name: string) => string | undefined; secret?: boolean; canDelete?: boolean; onDelete: (name: string, i: number) => void; testID: string }) {
-  const shown = signal<string[]>([]);
-  const isShown = (n: string) => shown().includes(n);
+  value?: (name: string) => string | undefined; secret?: boolean; revealed?: (name: string) => boolean; onReveal?: (name: string) => void;
+  canDelete?: boolean; onDelete: (name: string, i: number) => void; testID: string }) {
+  const isShown = (n: string) => !!props.revealed?.(n);
   const saved = (n: string) => props.at(n) ? L(`saved ${props.at(n)}`, `${props.at(n)} 保存`) : L("saved", "已保存");
   return (
     <View testID={props.testID} style={{ gap: 6 }}>
@@ -4777,7 +4781,7 @@ function StoredList(props: { title: string; items: { name: string }[]; label: (i
               <If when={props.secret}>
                 <IconButton icon={isShown(x().name) ? "eye-off" : "eye"} size="sm" tooltip={false}
                   label={isShown(x().name) ? L(`Hide ${props.label(i())}`, `隐藏 ${props.label(i())}`) : L(`Show ${props.label(i())}`, `显示 ${props.label(i())}`)}
-                  onPress={() => { const n = x().name; shown.update((l) => (l.includes(n) ? l.filter((y) => y !== n) : [...l, n])); }}
+                  onPress={() => props.onReveal?.(x().name)}
                   testID={`${props.testID}-reveal-${i()}`} />
               </If>
             </If>
@@ -8044,15 +8048,18 @@ function Field(props: {
   autoComplete?: "email" | "one-time-code" | "url";
   maxLength?: number;
   big?: boolean;
-  /** A masked field gets an eye button at its end that shows and hides the value. */
-  revealable?: boolean;
+  /** A masked field with an eye button at its end: `revealed` shows the value, the button flips it. The caller owns
+   *  the state so it can hide the value again when its dialog closes. */
+  reveal?: { revealed: boolean; onToggle: () => void };
 }) {
-  const shown = signal(false);
-  const input = () => (
+  return (
+    <View style={{ gap: 6 }}>
+      <FieldLabel label={props.label} />
+      <View style={{ position: "relative", justifyContent: "center" }}>
       <Input
         testID={props.testID}
         value={props.value}
-        masked={props.masked && !shown()}
+        masked={props.masked && !props.reveal?.revealed}
         autoFocus={props.autoFocus}
         keyboardType={props.keyboardType}
         autoComplete={props.autoComplete}
@@ -8071,22 +8078,16 @@ function Field(props: {
           height: props.big ? 56 : touch ? 44 : 36,
           fontSize: touch ? 16 : 14.5,
           ...(props.big ? { fontSize: 26, letterSpacing: 10, textAlign: "center", fontVariant: ["tabular-nums"] } : {}),
-          ...(props.revealable ? { paddingRight: 40 } : {}),
+          ...(props.reveal ? { paddingRight: 40 } : {}),
         }}
       />
-  );
-  return (
-    <View style={{ gap: 6 }}>
-      <FieldLabel label={props.label} />
-      <If when={props.revealable} else={input()}>
-        <View style={{ position: "relative", justifyContent: "center" }}>
-          {input()}
-          <View style={{ position: "absolute", right: 4 }}>
-            <IconButton icon={shown() ? "eye-off" : "eye"} size="sm" tooltip={false} label={shown() ? L("Hide", "隐藏") : L("Show", "显示")}
-              onPress={() => shown.update((v) => !v)} testID={props.testID ? `${props.testID}-reveal` : undefined} />
-          </View>
+      <If when={props.reveal}>
+        <View style={{ position: "absolute", right: 4 }}>
+          <IconButton icon={props.reveal?.revealed ? "eye-off" : "eye"} size="sm" tooltip={false} label={props.reveal?.revealed ? L("Hide", "隐藏") : L("Show", "显示")}
+            onPress={() => props.reveal?.onToggle()} testID={props.testID ? `${props.testID}-reveal` : undefined} />
         </View>
       </If>
+      </View>
       <If when={props.hint}>
         <FieldHint text={props.hint!} />
       </If>

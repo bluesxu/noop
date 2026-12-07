@@ -2864,7 +2864,16 @@ describe("commands", () => {
     if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/account-values-revealed.png`);
     await app.press("id:account-keys-reveal-0");
     await app.waitUntil(() => !app.shows(`text:${stored.CLAUDE_ACCOUNT_GW_API_KEY}`));
-    expect(asked.sort()).toEqual(Object.keys(stored).sort());
+    // a key left revealed is masked again the next time the editor opens
+    await app.press("id:account-keys-reveal-0");
+    await app.waitFor(`text:${stored.CLAUDE_ACCOUNT_GW_API_KEY}`);
+    await app.press("id:account-cancel");
+    await app.waitUntil(() => app.count("id:account-editor") === 0);
+    await app.press("id:account-gw");
+    await app.waitFor("id:account-keys-value-1");
+    expect(app.shows("text:••••••••a1b2")).toBe(true);
+    expect(app.shows(`text:${stored.CLAUDE_ACCOUNT_GW_API_KEY}`)).toBe(false);
+    expect([...new Set(asked)].sort()).toEqual(Object.keys(stored).sort());
   });
 
   test("settings renames a Claude account and sets its priority", async () => {

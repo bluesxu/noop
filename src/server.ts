@@ -642,7 +642,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
       if (url.pathname === "/api/secrets" && req.method === "GET") return json({ secrets: localSecretList() });
       if (url.pathname === "/api/secrets/value" && req.method === "GET") {
         const r = await localSecretGet(loadConfig(), url.searchParams.get("name") ?? "");
-        return json(r.body, r.status);
+        return Response.json(r.body, { status: r.status, headers: { "Cache-Control": "no-store" } });
       }
       if (url.pathname === "/api/secrets" && req.method === "PUT") {
         const b = (await req.json().catch(() => ({}))) as { name?: unknown; value?: unknown };
